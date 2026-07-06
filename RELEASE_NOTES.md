@@ -11,6 +11,7 @@ Earlier 4-channel bidirectional MUX tests showed strong TX feedthrough and unsta
 ## Stable Viewer Features
 
 - B-mode-like line scan across RX1-RX8.
+- Clickable `B-Mode` / `M-Mode` title for switching between current line-scan view and rolling M-mode history.
 - Eight compact A-scans aligned below the B-mode channel columns.
 - Click-to-select enlarged A-scan.
 - Selected A-scan y-axis can expand immediately but only shrinks after 3 seconds, reducing scale flicker.

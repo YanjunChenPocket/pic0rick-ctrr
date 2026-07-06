@@ -13,6 +13,7 @@ The design goal is simple: avoid the strong TX-through-MUX coupling observed in 
 - Repeats RX1 -> RX8 continuously after each TX pulse.
 - Streams packed 10-bit ADC data from the RP2040 to the Flask viewer.
 - Displays a B-mode-like line scan across RX1-RX8.
+- Clicks the `B-Mode` / `M-Mode` title to switch between line-scan display and rolling M-mode history.
 - Displays eight compact A-scans below the B-mode image.
 - Clicks any compact A-scan to show a larger selected A-scan.
 - Records raw RX1-RX8 ADC data to CSV from the browser.
@@ -181,6 +182,11 @@ Current stable controls:
 - Frequency buttons: update `pon ns` and `poff ns` to match a half-period pulse estimate.
 
 The `Record` button is disabled until `Live on` is active.
+
+Click the top image title to switch display mode:
+
+- `B-Mode`: RX1-RX8 are shown across the horizontal axis, with sample time/depth on the vertical axis.
+- `M-Mode`: each RX section scrolls over time from left to right, with sample time/depth on the vertical axis.
 
 ## CSV Recording
 

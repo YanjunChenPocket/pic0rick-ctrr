@@ -346,6 +346,13 @@ input:disabled, button:disabled { opacity: .48; cursor: not-allowed; }
   font-size: 14px;
   font-weight: 650;
   text-align: center;
+  user-select: none;
+}
+.section-title.toggle {
+  cursor: pointer;
+}
+.section-title.toggle:hover {
+  color: #2dd4bf;
 }
 .line-body {
   display: grid;
@@ -520,7 +527,7 @@ canvas { display: block; width: 100%; height: 100%; }
   </section>
 
   <section class="line-panel">
-    <div class="section-title">B-Mode</div>
+    <div class="section-title toggle" id="modeTitle" title="Click to switch B-Mode / M-Mode">B-Mode</div>
     <div class="line-channel-axis" id="lineChannelAxis"></div>
     <div class="line-body">
       <div class="line-depth-axis" id="lineDepthAxis"></div>
@@ -561,6 +568,9 @@ let rateHistory = [];
 let selectedIndex = 0;
 let latestSamples = [];
 let selectedScaleState = {path: -1, range: null, shrinkTarget: null, shrinkSince: 0};
+let lineMode = "b";
+let mModeReady = false;
+let mModeCount = 0;
 let recordDirHandle = null;
 let recording = false;
 let recordStartedAt = 0;
@@ -978,6 +988,109 @@ function drawLineScan(channelSamples, count){
   ctx.restore();
 }
 
+function resetMMode(){
+  mModeReady = false;
+  mModeCount = 0;
+}
+
+function toggleLineMode(){
+  lineMode = lineMode === "b" ? "m" : "b";
+  el("modeTitle").textContent = lineMode === "b" ? "B-Mode" : "M-Mode";
+  resetMMode();
+  if(latestSamples.length){
+    drawTopMode(latestSamples, latestSamples[0]?.length || 0);
+  }
+}
+
+function drawMMode(channelSamples, count){
+  const canvas = el("lineScan");
+  const ratio = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(1, Math.round(rect.width * ratio));
+  const height = Math.max(1, Math.round(rect.height * ratio));
+  if(canvas.width !== width || canvas.height !== height){
+    canvas.width = width;
+    canvas.height = height;
+    resetMMode();
+  }
+  updateLineAxes(count);
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(1,0,0,1,0,0);
+  if(!mModeReady || mModeCount !== count){
+    ctx.fillStyle = "#05070a";
+    ctx.fillRect(0,0,width,height);
+    mModeReady = true;
+    mModeCount = count;
+  }
+
+  const columns = channelSamples.length;
+  const step = Math.max(1, Math.round(ratio));
+  const centeredChannels = channelSamples.map(samples => {
+    let sum = 0;
+    for(const value of samples) sum += value;
+    const mean = sum / Math.max(1, samples.length);
+    return samples.map(value => value - mean);
+  });
+
+  let scale = 1;
+  for(const values of centeredChannels){
+    for(const value of values) scale = Math.max(scale, Math.abs(value));
+  }
+
+  for(let channel=0; channel<columns; channel++){
+    const sx = Math.round(channel * width / columns);
+    const ex = Math.round((channel + 1) * width / columns);
+    const sw = Math.max(1, ex - sx);
+    if(sw > step){
+      ctx.drawImage(canvas, sx + step, 0, sw - step, height, sx, 0, sw - step, height);
+    }
+    ctx.fillStyle = "#05070a";
+    ctx.fillRect(ex - step, 0, step, height);
+
+    const values = centeredChannels[channel];
+    const image = ctx.createImageData(step, height);
+    for(let y=0; y<height; y++){
+      const sampleLo = Math.floor(y * count / height);
+      const sampleHi = Math.max(sampleLo + 1, Math.floor((y + 1) * count / height));
+      let amplitude = 0;
+      for(let i=sampleLo; i<sampleHi && i<values.length; i++){
+        amplitude = Math.max(amplitude, Math.abs(values[i]));
+      }
+      const compressed = Math.log1p(10 * amplitude / scale) / Math.log1p(10);
+      const shade = Math.max(0, Math.min(255, Math.round(compressed * 255)));
+      for(let x=0; x<step; x++){
+        const p = (y * step + x) * 4;
+        image.data[p] = shade;
+        image.data[p + 1] = shade;
+        image.data[p + 2] = shade;
+        image.data[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(image, ex - step, 0);
+  }
+
+  ctx.save();
+  ctx.scale(ratio, ratio);
+  const w = rect.width;
+  const h = rect.height;
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 1;
+  for(let i=1; i<columns; i++){
+    const x = Math.round(i / columns * w) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawTopMode(channelSamples, count){
+  if(lineMode === "m") drawMMode(channelSamples, count);
+  else drawLineScan(channelSamples, count);
+}
+
 function renderCycle(buffer, response){
   const view = new DataView(buffer);
   const embeddedId = view.getUint32(0, true);
@@ -999,7 +1112,7 @@ function renderCycle(buffer, response){
   }
   latestSamples = allSamples;
   recordCycle(embeddedId, count, allSamples);
-  drawLineScan(allSamples, count);
+  drawTopMode(allSamples, count);
   if(latestSamples[selectedIndex]){
     updateSelectedYAxis(latestSamples[selectedIndex]);
     draw(el("selectedPlot"), latestSamples[selectedIndex], {showY: false, large: true, dynamicY: true, flushFrame: true});
@@ -1042,6 +1155,7 @@ async function startLive(){
   running = true;
   cycleId = 0;
   rateHistory = [];
+  resetMMode();
   setLiveUi();
   try{
     const response = await fetch(`/stream/start?${params()}`, {method:"POST"});
@@ -1084,6 +1198,7 @@ for(const button of document.querySelectorAll(".preset")){
 el("liveBtn").addEventListener("click", toggleLive);
 el("folderBtn").addEventListener("click", chooseFolder);
 el("recordBtn").addEventListener("click", toggleRecord);
+el("modeTitle").addEventListener("click", toggleLineMode);
 </script>
 </body>
 </html>
