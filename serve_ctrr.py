@@ -404,6 +404,7 @@ input:disabled, button:disabled { opacity: .48; cursor: not-allowed; }
   gap: 0;
   margin-left: 46px;
   padding-right: 12px;
+  background: #151b23;
 }
 .plot {
   position: relative;
@@ -507,6 +508,7 @@ canvas { display: block; width: 100%; height: 100%; }
       <button class="preset" data-frequency="3">3 MHz</button>
       <button class="preset" data-frequency="3.8">3.8 MHz</button>
       <button class="preset" data-frequency="5">5 MHz</button>
+      <button class="preset" data-frequency="10">10 MHz</button>
     </div>
   </section>
 
@@ -558,7 +560,7 @@ const PATHS = [
 const FRAME_PATHS = PATHS;
 const SETTINGS = ["dac","pon","poff","damp","samples","settle_us","blank_us"];
 const STORAGE_KEY = "pic0rick.ctrr.settings.v1";
-const PRESETS = {"1":500,"2":250,"3":167,"3.8":133,"5":100};
+const PRESETS = {"1":500,"2":250,"3":167,"3.8":133,"5":100,"10":50};
 const SAMPLE_RATE_MHZ = 60;
 const SCALE_SHRINK_DELAY_MS = 3000;
 let running = false;
@@ -571,6 +573,7 @@ let selectedScaleState = {path: -1, range: null, shrinkTarget: null, shrinkSince
 let lineMode = "b";
 let mModeReady = false;
 let mModeCount = 0;
+let mModeBuffers = [];
 let recordDirHandle = null;
 let recording = false;
 let recordStartedAt = 0;
@@ -899,7 +902,7 @@ function draw(canvas, samples, options={}){
   for(let tick=0; tick<=endUs + 0.001; tick+=5){
     const x = left + tick/endUs*pw;
     ctx.beginPath(); ctx.moveTo(x+.5,top); ctx.lineTo(x+.5,top+ph); ctx.stroke();
-    ctx.textAlign = tick === 0 ? "left" : "center";
+    ctx.textAlign = tick === 0 ? "left" : (tick + 0.001 >= endUs ? "right" : "center");
     ctx.fillText(String(Math.round(tick)), x, top + ph + 12);
   }
   ctx.restore();
@@ -991,6 +994,7 @@ function drawLineScan(channelSamples, count){
 function resetMMode(){
   mModeReady = false;
   mModeCount = 0;
+  mModeBuffers = [];
 }
 
 function toggleLineMode(){
@@ -1017,15 +1021,30 @@ function drawMMode(channelSamples, count){
 
   const ctx = canvas.getContext("2d");
   ctx.setTransform(1,0,0,1,0,0);
-  if(!mModeReady || mModeCount !== count){
-    ctx.fillStyle = "#05070a";
-    ctx.fillRect(0,0,width,height);
+  const columns = channelSamples.length;
+  const step = Math.max(1, Math.round(ratio));
+  const columnWidths = Array.from({length: columns}, (_, channel) => {
+    const sx = Math.round(channel * width / columns);
+    const ex = Math.round((channel + 1) * width / columns);
+    return Math.max(1, ex - sx);
+  });
+  const needsReset = !mModeReady || mModeCount !== count || mModeBuffers.length !== columns ||
+    mModeBuffers.some((buffer, channel) => !buffer || buffer.width !== columnWidths[channel] || buffer.height !== height);
+
+  if(needsReset){
+    mModeBuffers = columnWidths.map(columnWidth => {
+      const buffer = document.createElement("canvas");
+      buffer.width = columnWidth;
+      buffer.height = height;
+      const bufferCtx = buffer.getContext("2d");
+      bufferCtx.fillStyle = "#05070a";
+      bufferCtx.fillRect(0, 0, columnWidth, height);
+      return buffer;
+    });
     mModeReady = true;
     mModeCount = count;
   }
 
-  const columns = channelSamples.length;
-  const step = Math.max(1, Math.round(ratio));
   const centeredChannels = channelSamples.map(samples => {
     let sum = 0;
     for(const value of samples) sum += value;
@@ -1039,14 +1058,14 @@ function drawMMode(channelSamples, count){
   }
 
   for(let channel=0; channel<columns; channel++){
-    const sx = Math.round(channel * width / columns);
-    const ex = Math.round((channel + 1) * width / columns);
-    const sw = Math.max(1, ex - sx);
+    const buffer = mModeBuffers[channel];
+    const bufferCtx = buffer.getContext("2d");
+    const sw = buffer.width;
     if(sw > step){
-      ctx.drawImage(canvas, sx + step, 0, sw - step, height, sx, 0, sw - step, height);
+      bufferCtx.drawImage(buffer, 0, 0, sw - step, height, step, 0, sw - step, height);
     }
-    ctx.fillStyle = "#05070a";
-    ctx.fillRect(ex - step, 0, step, height);
+    bufferCtx.fillStyle = "#05070a";
+    bufferCtx.fillRect(0, 0, step, height);
 
     const values = centeredChannels[channel];
     const image = ctx.createImageData(step, height);
@@ -1067,7 +1086,14 @@ function drawMMode(channelSamples, count){
         image.data[p + 3] = 255;
       }
     }
-    ctx.putImageData(image, ex - step, 0);
+    bufferCtx.putImageData(image, 0, 0);
+  }
+
+  ctx.fillStyle = "#05070a";
+  ctx.fillRect(0,0,width,height);
+  for(let channel=0; channel<columns; channel++){
+    const sx = Math.round(channel * width / columns);
+    ctx.drawImage(mModeBuffers[channel], sx, 0);
   }
 
   ctx.save();
